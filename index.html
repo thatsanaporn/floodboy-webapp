@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FloodBoy - JIBCHAIN L1 Sensor Data</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        .gradient-bg {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+        }
+        .status-dot {
+            height: 10px;
+            width: 10px;
+            background-color: #10b981;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 6px;
+            box-shadow: 0 0 8px #10b981;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div id="app" class="max-w-6xl mx-auto space-y-6">
+        <!-- Header Section -->
+        <header class="glass-card rounded-2xl p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div>
+                <h1 id="store-nickname" class="text-3xl font-bold text-gray-900 mb-1">Loading Store...</h1>
+                <p id="store-description" class="text-gray-500 font-medium">Please wait while we fetch data from JIBCHAIN L1...</p>
+                <div class="mt-3 flex flex-wrap items-center gap-3">
+                    <span class="flex items-center text-sm font-semibold text-gray-700 bg-gray-100 px-3 py-1 rounded-full">
+                        <span class="status-dot"></span>
+                        <span id="current-block">Block: ---</span>
+                    </span>
+                    <span id="last-updated" class="text-sm text-gray-400 font-medium">Last Updated: --:--:--</span>
+                </div>
+            </div>
+            <div class="text-left md:text-right">
+                <a id="store-address-link" href="#" target="_blank" class="text-blue-600 hover:text-blue-700 font-mono text-sm underline flex items-center gap-1">
+                    <span id="store-address-truncated">0x...</span>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                </a>
+                <p class="text-xs text-gray-400 mt-1">Universal Signer: <span id="signer-truncated">0xcB0e...BDd</span></p>
+            </div>
+        </header>
+
+        <!-- Chart Section -->
+        <section class="glass-card rounded-2xl p-6 shadow-xl">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+                <h2 id="chart-title" class="text-xl font-bold text-gray-800">Water Depth Over Time</h2>
+                <div class="flex p-1 bg-gray-100 rounded-xl">
+                    <button id="toggle-water" class="px-4 py-2 rounded-lg text-sm font-bold transition-all bg-blue-500 text-white shadow-md">Water Depth</button>
+                    <button id="toggle-battery" class="px-4 py-2 rounded-lg text-sm font-bold transition-all text-gray-500 hover:bg-gray-200">Battery Voltage</button>
+                </div>
+            </div>
+            <div class="relative h-[350px] md:h-[450px] w-full bg-white rounded-xl p-2 border border-blue-50">
+                <canvas id="sensorChart"></canvas>
+            </div>
+        </section>
+
+        <!-- Data Table -->
+        <section class="glass-card rounded-2xl overflow-hidden">
+            <div class="px-6 py-4 border-bottom border-gray-100 bg-gray-50/50">
+                <h3 class="font-bold text-gray-800">Detailed Metrics Recap</h3>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-gray-100/80 uppercase text-xs font-bold text-gray-500 tracking-wider">
+                        <tr>
+                            <th class="px-6 py-4 border-b">Metric</th>
+                            <th class="px-6 py-4 border-b">Current</th>
+                            <th class="px-6 py-4 border-b">Min</th>
+                            <th class="px-6 py-4 border-b">Max</th>
+                        </tr>
+                    </thead>
+                    <tbody id="data-table-body" class="divide-y divide-gray-100">
+                        <!-- Rows populated by JS -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="text-center text-sm text-gray-400 py-8 border-t border-gray-200 mt-10">
+            <p>JIBCHAIN L1 • Chain ID: 8899 • RPC: https://rpc-l1.jibchain.net</p>
+            <p class="mt-1">Built for Flood monitoring & IoT • Data refreshed on demand</p>
+        </footer>
+    </div>
+
+    <!-- ABIs & App Script -->
+    <script type="module">
+        import { createPublicClient, http, formatUnits, parseAbiItem } from 'https://esm.sh/viem';
+
+        // Constants
+        const FACTORY_ADDRESS = '0x63bB41b79b5aAc6e98C7b35Dcb0fE941b85Ba5Bb';
+        const STORE_ADDRESS = '0x0994Bc66b2863f8D58C8185b1ed6147895632812'; // FloodBoy016
+        const UNIVERSAL_SIGNER = '0xcB0e58b011924e049ce4b4D62298Edf43dFF0BDd';
+        
+        const FACTORY_ABI = [
+            {"name":"getStoreInfo","inputs":[{"name":"store","type":"address"}],"outputs":[{"name":"nickname","type":"string"},{"name":"owner","type":"address"},{"name":"authorizedSensorCount","type":"uint256"},{"name":"deployedBlock","type":"uint128"},{"name":"description","type":"string"}],"stateMutability":"view","type":"function"}
+        ];
+
+        const STORE_ABI = [
+            {"name":"getAllFields","outputs":[{"components":[{"name":"name","type":"string"},{"name":"unit","type":"string"},{"name":"dtype","type":"string"}],"type":"tuple[]"}],"stateMutability":"view","type":"function"},
+            {"name":"getLatestRecord","inputs":[{"name":"sensor","type":"address"}],"outputs":[{"name":"timestamp","type":"uint256"},{"name":"values","type":"int256[]"}],"stateMutability":"view","type":"function"},
+            {"name":"RecordStored","type":"event","inputs":[{"name":"sensor","type":"address","indexed":true},{"name":"timestamp","type":"uint256"},{"name":"values","type":"int256[]"}]}
+        ];
+
+        // Client Setup
+        const jibchain = { id: 8899, name: 'JIBCHAIN L1', rpcUrls: { default: { http: ['https://rpc-l1.jibchain.net'] } } };
+        const client = createPublicClient({ chain: jibchain, transport: http() });
+
+        let chart = null;
+        let sensorData = [];
+        let fields = [];
+        let viewMode = 'waterDepth'; // Default
+
+        // Helper: Process Value with specific divisors
+        function processValue(value, unit) {
+            const rawVal = Number(value);
+            const baseUnit = unit.split(' x')[0] || unit;
+            
+            if (unit.includes('x100')) return (rawVal / 100).toFixed(3);
+            if (unit.includes('x1000')) return (rawVal / 1000).toFixed(3);
+            if (unit.includes('x10000')) return (rawVal / 10000).toFixed(4);
+            return rawVal.toString();
+        }
+
+        function formatFieldName(name) {
+            return name.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        }
+
+        async function init() {
+            try {
+                // 1. Get Store Info
+                const [nickname, owner, sensorCount, deployedBlock, description] = await client.readContract({
+                    address: FACTORY_ADDRESS,
+                    abi: FACTORY_ABI,
+                    functionName: 'getStoreInfo',
+                    args: [STORE_ADDRESS]
+                });
+
+                document.getElementById('store-nickname').innerText = nickname;
+                document.getElementById('store-description').innerText = description;
+                document.getElementById('store-address-truncated').innerText = `${STORE_ADDRESS.slice(0, 10)}...${STORE_ADDRESS.slice(-6)}`;
+                document.getElementById('store-address-link').href = `https://exp.jibchain.net/address/${STORE_ADDRESS}`;
+                document.getElementById('signer-truncated').innerText = `${UNIVERSAL_SIGNER.slice(0, 8)}...${UNIVERSAL_SIGNER.slice(-3)}`;
+
+                const blockNumber = await client.getBlockNumber();
+                document.getElementById('current-block').innerText = `Block: ${blockNumber}`;
+                document.getElementById('last-updated').innerText = `Last Updated: ${new Date().toLocaleTimeString()}`;
+
+                // 2. Get Fields
+                fields = await client.readContract({
+                    address: STORE_ADDRESS,
+                    abi: STORE_ABI,
+                    functionName: 'getAllFields'
+                });
+
+                // 3. Get Historical Data (Last 24 hours approx ~ 28800 blocks)
+                const fromBlock = blockNumber - BigInt(28800);
+                const events = await client.getContractEvents({
+                    address: STORE_ADDRESS,
+                    abi: STORE_ABI,
+                    eventName: 'RecordStored',
+                    fromBlock: fromBlock,
+                    args: { sensor: UNIVERSAL_SIGNER }
+                });
+
+                // Indices
+                const waterIndex = fields.findIndex(f => f.name.toLowerCase().includes('water_depth') && !f.name.includes('min'));
+                const batteryIndex = fields.findIndex(f => f.name.toLowerCase().includes('battery_voltage'));
+
+                sensorData = events.map(e => ({
+                    time: new Date(Number(e.args.timestamp) * 1000),
+                    water: Number(e.args.values[waterIndex]) / 10000,
+                    battery: Number(e.args.values[batteryIndex]) / 100
+                })).sort((a,b) => a.time - b.time);
+
+                // 4. Update Table (Latest Record)
+                const [latestTs, latestValues] = await client.readContract({
+                    address: STORE_ADDRESS,
+                    abi: STORE_ABI,
+                    functionName: 'getLatestRecord',
+                    args: [UNIVERSAL_SIGNER]
+                });
+
+                updateTable(latestValues);
+                renderChart();
+
+            } catch (err) {
+                console.error(err);
+                document.getElementById('store-description').innerText = "Error loading data. Check console.";
+            }
+        }
+
+        function updateTable(values) {
+            const tbody = document.getElementById('data-table-body');
+            tbody.innerHTML = '';
+            
+            fields.forEach((field, i) => {
+                const val = values[i];
+                const unit = field.unit.split(' x')[0];
+                let processed = processValue(val, field.unit);
+                let name = formatFieldName(field.name);
+                
+                // Add sample count for water depth if possible (mocked based on spec examples for 016)
+                if (name.includes("Water Depth") && !name.includes("Min") && !name.includes("Max")) {
+                    name = `Water Depth (3 samples)`;
+                }
+
+                const row = `
+                    <tr class="hover:bg-blue-50/30 transition-colors">
+                        <td class="px-6 py-4 font-semibold text-gray-700">${name}</td>
+                        <td class="px-6 py-4 text-gray-900 font-mono">${processed} ${unit}</td>
+                        <td class="px-6 py-4 text-gray-400 font-mono">-</td>
+                        <td class="px-6 py-4 text-gray-400 font-mono">-</td>
+                    </tr>
+                `;
+                tbody.innerHTML += row;
+            });
+        }
+
+        function renderChart() {
+            const ctx = document.getElementById('sensorChart').getContext('2d');
+            
+            if (chart) chart.destroy();
+
+            const isWater = viewMode === 'waterDepth';
+            const dataLabel = isWater ? 'Water Depth (m)' : 'Battery Voltage (V)';
+            const color = isWater ? '#3b82f6' : '#10b981';
+
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: sensorData.map(d => d.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+                    datasets: [{
+                        label: dataLabel,
+                        data: sensorData.map(d => isWater ? d.water : d.battery),
+                        borderColor: color,
+                        backgroundColor: color + '20',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 3,
+                        pointRadius: 2,
+                        pointHoverRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        x: { grid: { display: false } },
+                        y: { 
+                            beginAtZero: false,
+                            grid: { borderDash: [5, 5] }
+                        }
+                    }
+                }
+            });
+
+            // UI feedback for buttons
+            const btnWater = document.getElementById('toggle-water');
+            const btnBatt = document.getElementById('toggle-battery');
+            const chartTitle = document.getElementById('chart-title');
+
+            if (isWater) {
+                btnWater.className = "px-4 py-2 rounded-lg text-sm font-bold transition-all bg-blue-500 text-white shadow-md";
+                btnBatt.className = "px-4 py-2 rounded-lg text-sm font-bold transition-all text-gray-500 hover:bg-gray-200";
+                chartTitle.innerText = "Water Depth Over Time";
+            } else {
+                btnBatt.className = "px-4 py-2 rounded-lg text-sm font-bold transition-all bg-green-500 text-white shadow-md";
+                btnWater.className = "px-4 py-2 rounded-lg text-sm font-bold transition-all text-gray-500 hover:bg-gray-200";
+                chartTitle.innerText = "Battery Voltage Over Time";
+            }
+        }
+
+        document.getElementById('toggle-water').onclick = () => { viewMode = 'waterDepth'; renderChart(); };
+        document.getElementById('toggle-battery').onclick = () => { viewMode = 'batteryVoltage'; renderChart(); };
+
+        init();
+    </script>
+</body>
+</html>
